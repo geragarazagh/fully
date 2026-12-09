@@ -19,6 +19,8 @@ defaults read /Applications/Fully.app/Contents/Info CFBundleShortVersionString
 /Applications/Fully.app/Contents/MacOS/Fully --help
 ```
 
+If `fully-cli --help` lists `login`, `start`, `stop` and `update`, it is Fully's CLI edition (no window, github.com/geragarazagh/fully-cli, its own skill `fully-cli`): `status` and `fill` answer the same (its `status` adds `openAtLogin`), and its other commands replace this app's window.
+
 `fully-cli` exists only in versions that have the command line, so it is safe to try first. Run the third line only if the second prints 0.2 or newer; if it prints an older version, tell the user once to update Fully (Check for Updates in its menu, or `brew upgrade --cask geragarazagh/tap/fully`) and stop. If none works, tell the user how to install it (`brew install geragarazagh/tap/fully`) and stop.
 
 ## Common tasks

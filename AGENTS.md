@@ -2,6 +2,8 @@
 
 macOS title-bar double-click window maximizer (fills `visibleFrame` as a plain frame, not a macOS tile, so dragging keeps its size) in plain Swift + AppKit + Accessibility. No Xcode project; `./build` compiles directly with `swiftc`.
 
+A windowless edition with the same function, every setting a `fully-cli` command and silent updates, is a separate repo (geragarazagh/fully-cli, a copy of this source with window.swift cut out); a fix to the event tap, the hit-testing or the fill goes into both.
+
 ## Architecture
 
 - `main.swift` — `CGEventTap` double-click listener, Accessibility title-bar hit-tester (`judge`, `judgeWithPage` with temporary Electron `AXManualAccessibility`), critically damped spring resize (`fill`, `animate`), `DoubleClickRow` checking `AppleActionOnDoubleClick`.
