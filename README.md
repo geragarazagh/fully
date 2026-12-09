@@ -19,3 +19,5 @@ brew install geragarazagh/tap/fully
 ```
 
 Or download [`Fully.dmg`](https://github.com/geragarazagh/fully/releases/latest/download/Fully.dmg).
+
+With no window, set from the command line: [Fully CLI](https://github.com/geragarazagh/fully-cli).
