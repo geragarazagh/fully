@@ -2,7 +2,7 @@
 name: fully
 description: "Checks Fully's macOS double-click and Accessibility status and fills a window to the screen's visible frame without macOS tiling via fully-cli. Use when maximizing a Mac window cleanly, checking Fully status, or customizing Fully."
 license: MIT
-compatibility: "macOS 13 or later (Apple Silicon) with Fully installed (brew install geragarazagh/tap/fully or /Applications/Fully.app)."
+compatibility: "Apple silicon Mac with Fully installed (brew install geragarazagh/tap/fully or /Applications/Fully.app)."
 ---
 
 # Fully

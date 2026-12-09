@@ -10,7 +10,7 @@ Window maximizer for Mac. A double-click on the title bar fills the screen with 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/dragged.webp"><img src="docs/dragged-light.webp" width="830" alt="The filled window dragged down by its title bar, keeping its full size"></picture>
 
-Apple silicon, macOS 13 or later.
+Apple silicon.
 
 ## Install
 
