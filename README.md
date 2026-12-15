@@ -2,7 +2,7 @@
 
 # Fully
 
-Window maximizer for Mac. A double-click on the title bar fills the screen with the window, and the window keeps that size when dragged.
+Window maximizer for Mac: a title-bar double-click fills the screen, and the window keeps that size when dragged.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/before.webp"><img src="docs/before-light.webp" width="830" alt="Preview showing Charles Minard’s 1869 map of Napoleon’s Russian campaign at its own size"></picture>
 
