@@ -40,7 +40,7 @@ done
 # An explicit minimum: by default swiftc targets this Mac's macOS version, and every older system
 # refuses to launch the result. Apple silicon only: Intel can't be tested on a Mac without Rosetta.
 swiftc -O ${TRACE:+-DTRACE} -target arm64-apple-macos$min -F vendor -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -o "$app/Contents/MacOS/$name" main.swift cli.swift window.swift updates.swift
+  -o "$app/Contents/MacOS/$name" main.swift keep.swift cli.swift window.swift updates.swift
 
 # Icon, Apple's way (#HEX's build has the reasons): Icon Composer document -> actool -> Assets.car + AppIcon.icns.
 # On Macs with Command Line Tools only (no Xcode.app), pack AppIcon.icns from docs/icon.png via sips + iconutil.

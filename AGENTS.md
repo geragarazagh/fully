@@ -7,6 +7,7 @@ A windowless edition with the same function, every setting a `fully-cli` command
 ## Architecture
 
 - `main.swift` — `CGEventTap` double-click listener, Accessibility title-bar hit-tester (`judge`, `judgeWithPage` with temporary Electron `AXManualAccessibility`), critically damped spring resize (`fill`, `animate`), `DoubleClickRow` checking `AppleActionOnDoubleClick`.
+- `keep.swift` — which dragged windows get their filled size back when the drag ends (a macOS Fill tile shrinks on a drag); pure, tested off screen by `tests/keep/main.swift` (command in its head); the window server and Accessibility side is `grab` and `keepSize` in `main.swift`.
 - `cli.swift` — `fully-cli` (`status`, `fill [APP_NAME]`, `--version`, `--help`) with the `fullyAnswersForItself()` guard.
 - `window.swift` — fixed settings panel, Open at Login helper.
 - `updates.swift` — Sparkle 2.10.1 updater.

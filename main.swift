@@ -385,6 +385,65 @@ func animate(_ w: AXUIElement, from a: CGRect, to b: CGRect, size: Bool = true) 
     }
 }
 
+// MARK: Keeping a filled size through a drag (what is decided and why: keep.swift)
+
+// The window under a press on the title bar of a filled window: its number and frame as the window server has them.
+struct Grabbed { var id: CGWindowID, pid: pid_t, frame: CGRect, press: CGPoint }
+
+// All screens in Accessibility's space, as target(for:) turns one.
+func screenFrames() -> [ScreenFrame] {
+    guard let h = NSScreen.screens.first?.frame.height else { return [] }
+    func flip(_ f: CGRect) -> CGRect { CGRect(x: f.minX, y: h - f.maxY, width: f.width, height: f.height) }
+    return NSScreen.screens.map { ScreenFrame(frame: flip($0.frame), visible: flip($0.visibleFrame)) }
+}
+
+func bounds(_ info: [String: Any]) -> CGRect? {
+    (info[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+}
+
+// The window server's list and not Accessibility: it answers at once however busy the app is, and it is asked at the
+// press, before macOS has shrunk anything. Frames need no permission (only window titles and pictures do).
+func grab(at p: CGPoint) -> Grabbed? {
+    let screens = screenFrames()
+    guard mayGrabFilled(p, screens),
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+          let w = list.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 && bounds($0)?.contains(p) == true }),
+          let id = w[kCGWindowNumber as String] as? CGWindowID, let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+          let f = bounds(w), screens.contains(where: { fills(f, $0) }) else { return nil }
+    return Grabbed(id: id, pid: pid, frame: f, press: p)
+}
+
+func serverFrame(_ id: CGWindowID) -> CGRect? {
+    (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first.flatMap(bounds)
+}
+
+func keepSize(_ g: Grabbed, release: CGPoint, screens: [ScreenFrame]) {
+    // macOS shrinks a tile with an animation, which a quick drag may outrun: the frame is read until it stands still.
+    var last = serverFrame(g.id), tries = 0
+    while tries < 10 {
+        usleep(50_000)
+        let now = serverFrame(g.id)
+        if now == last { break }
+        last = now; tries += 1
+    }
+    guard let after = last, let to = keptFrame(before: g.frame, after: after, press: g.press, release: release, screens: screens) else { return }
+    let app = AXUIElementCreateApplication(g.pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    guard let w = ((attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).first(where: {
+        guard subrole($0) == "AXStandardWindow", let f = axFrame($0) else { return false }
+        return abs(f.minX - after.minX) <= 1 && abs(f.minY - after.minY) <= 1 && abs(f.width - after.width) <= 1 && abs(f.height - after.height) <= 1
+    }), settable(w, kAXSizeAttribute), settable(w, kAXPositionAttribute) else { return }
+    let enhanced = (attr(app, "AXEnhancedUserInterface") as? Bool) == true   // off for the change, as in fill
+    if enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
+    animate(w, from: after, to: to)
+    set(w, to)
+    // A size set through Accessibility stops at the Dock (see fill), and a window dragged down reaches past it: then the
+    // size is set where the window was filled, and the window is put back where it was let go.
+    if let got = axFrame(w), got.width < to.width - 1 || got.height < to.height - 1 { set(w, g.frame); place(w, to.origin) }
+    if enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
+    trace("drag \(describe(g.frame)) -> \(describe(after)): \(describe(axFrame(w)))")
+}
+
 func trace(_ s: @autoclosure () -> String) {
     #if TRACE
     FileHandle.standardError.write((s() + "\n").data(using: .utf8)!)
@@ -405,6 +464,7 @@ private var tapPort: CFMachPort?
 // One double-click handled at a time, off the main thread: a fill takes about 0.34 s and must not hold the app.
 let work = DispatchQueue(label: "fill")
 private var secondDown: CGPoint?
+private var grabbed: Grabbed?
 
 @MainActor func startTap() -> Bool {
     let mask = (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue)
@@ -417,12 +477,19 @@ private var secondDown: CGPoint?
             let mods = event.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift])
             // Clicks with a modifier key belong to the apps.
             secondDown = event.getIntegerValueField(.mouseEventClickState) == 2 && mods.isEmpty ? event.location : nil
+            grabbed = mods.isEmpty ? grab(at: event.location) : nil
         case .leftMouseUp:
             if let d = secondDown, event.getIntegerValueField(.mouseEventClickState) == 2,
                hypot(event.location.x - d.x, event.location.y - d.y) < 4 {
                 work.async { act(at: d) }
             }
             secondDown = nil
+            // ⌥ held at the end of a drag asks macOS for a tile wherever the pointer is.
+            if let g = grabbed, !event.flags.contains(.maskAlternate), hypot(event.location.x - g.press.x, event.location.y - g.press.y) >= 4 {
+                let up = event.location, screens = screenFrames()
+                work.async { keepSize(g, release: up, screens: screens) }
+            }
+            grabbed = nil
         default: break
         }
         return Unmanaged.passUnretained(event)
