@@ -83,7 +83,8 @@ final class AppIconView: NSImageView {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, e.window === self.panel else { return e }
             let f = e.modifierFlags.intersection([.command, .option, .control, .shift])
-            if e.keyCode == 53 && f.isEmpty || e.charactersIgnoringModifiers == "w" && f == .command { self.panel.performClose(nil); return nil }
+            if e.keyCode == 53 && f.isEmpty || e.keyCode == 13 && f == .command { self.panel.performClose(nil); return nil }   // W by its key: on a Cyrillic layout it types «ц»
+            if e.keyCode == 12 && f == .command { NSApp.terminate(nil); return nil }   // ⌘Q
             return e
         }
         // Open at Login stays off until a person turns it on: an app adds nothing to their login items by itself.
@@ -134,6 +135,7 @@ final class AppIconView: NSImageView {
         loginSwitch.frame.origin = NSPoint(x: W - M - loginSwitch.frame.width + 5, y: 58)   // the switch draws 5 pt inside its frame
         loginSwitch.target = self; loginSwitch.action = #selector(loginChanged)
         loginSwitch.refusesFirstResponder = true
+        loginSwitch.setAccessibilityLabel(L("Open at Login"))
         v.addSubview(loginSwitch)
 
         var x = M
@@ -171,8 +173,20 @@ final class AppIconView: NSImageView {
 
     // The double-click value is read again each time: it is changed in System Settings while this app runs.
     func refresh() {
-        loginSwitch.state = login.status == .enabled ? .on : .off
+        refreshLogin()
         extra.refresh()
+    }
+
+    /// `status` asks a system service and waits: on the main thread it held the window up to 7.7 s (#HEX's card). Asked off
+    /// it, the switch set after; an answer older than the person's click is dropped.
+    private var loginAsked = 0
+    func refreshLogin() {
+        loginAsked += 1
+        let mine = loginAsked, plist = "\(Bundle.main.bundleIdentifier ?? "").login.plist"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let on = SMAppService.agent(plistName: plist).status == .enabled
+            DispatchQueue.main.async { if let self, mine == self.loginAsked { self.loginSwitch.state = on ? .on : .off } }
+        }
     }
 
     func windowDidBecomeKey(_ n: Notification) { refresh() }
@@ -182,15 +196,19 @@ final class AppIconView: NSImageView {
     }
 
     @objc func loginChanged() {
+        loginAsked += 1
         do {
             if loginSwitch.state == .on {
-                if login.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() } else { try login.register() }
+                if login.status != .requiresApproval { try login.register() }
             } else {
                 try login.unregister()
             }
         } catch {
             report("\(name): \(L("Open at Login"))", "\(error)")
         }
-        loginSwitch.state = login.status == .enabled ? .on : .off
+        let now = login.status
+        loginSwitch.state = now == .enabled ? .on : .off
+        // Switched off by the person in System Settings before: only there it goes on again.
+        if now == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
 }
