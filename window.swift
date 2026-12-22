@@ -83,9 +83,13 @@ final class AppIconView: NSImageView {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, e.window === self.panel else { return e }
             let f = e.modifierFlags.intersection([.command, .option, .control, .shift])
-            if e.keyCode == 53 && f.isEmpty || e.keyCode == 13 && f == .command { self.panel.performClose(nil); return nil }   // W by its key: on a Cyrillic layout it types «ц»
-            if e.keyCode == 12 && f == .command { NSApp.terminate(nil); return nil }   // ⌘Q
+            if e.keyCode == 53 && f.isEmpty || isW(e) && f == .command { self.panel.performClose(nil); return nil }
             return e
+        }
+        // W by its letter, and by its key where the layout types no Latin letters (Cyrillic: «ц»).
+        func isW(_ e: NSEvent) -> Bool {
+            let c = e.charactersIgnoringModifiers ?? ""
+            return c == "w" || e.keyCode == 13 && !(c.first?.isASCII ?? false)
         }
         // Open at Login stays off until a person turns it on: an app adds nothing to their login items by itself.
         // The switch is in this window, which the first launch shows.
@@ -136,6 +140,7 @@ final class AppIconView: NSImageView {
         loginSwitch.target = self; loginSwitch.action = #selector(loginChanged)
         loginSwitch.refusesFirstResponder = true
         loginSwitch.setAccessibilityLabel(L("Open at Login"))
+        loginSwitch.isEnabled = false   // until macOS has said how it stands (refreshLogin)
         v.addSubview(loginSwitch)
 
         var x = M
@@ -185,7 +190,7 @@ final class AppIconView: NSImageView {
         let mine = loginAsked, plist = "\(Bundle.main.bundleIdentifier ?? "").login.plist"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let on = SMAppService.agent(plistName: plist).status == .enabled
-            DispatchQueue.main.async { if let self, mine == self.loginAsked { self.loginSwitch.state = on ? .on : .off } }
+            DispatchQueue.main.async { if let self, mine == self.loginAsked { self.loginSwitch.state = on ? .on : .off; self.loginSwitch.isEnabled = true } }
         }
     }
 

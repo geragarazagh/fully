@@ -25,7 +25,7 @@ If `fully-cli --help` lists `login`, `start`, `stop` and `update`, it is Fully's
 
 ## Common tasks
 
-1. **Check status** (running state, this terminal's Accessibility grant as `terminalAccessibility`, which is the grant `fill` uses and not Fully's own, and whether macOS's built-in title-bar double-click is set to `None`; Fully's own grant is only visible in System Settings > Privacy & Security > Accessibility):
+1. **Check status** (running state, this terminal's Accessibility grant as `terminalAccessibility`, which is the grant `fill` uses and not Fully's own; `watching`: the running copy has started watching double-clicks, which takes its own Accessibility grant, System Settings > Privacy & Security > Accessibility; and whether macOS's built-in title-bar double-click is set to `None`):
    ```sh
    fully-cli status --json
    ```
