@@ -34,6 +34,10 @@ If `fully-cli --help` lists `login`, `start`, `stop` and `update`, it is Fully's
    fully-cli fill
    fully-cli fill Safari
    ```
+3. **Find out why a window doesn't fill** (or fills where it shouldn't): run it, then have the user put the pointer on the spot within 3 seconds. Nothing is clicked. It prints the app, the reason and the kinds of element under the pointer, no titles or texts:
+   ```sh
+   fully-cli why
+   ```
 
 ## Rebuilding from source
 
