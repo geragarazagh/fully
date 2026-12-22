@@ -308,7 +308,7 @@ func set(_ w: AXUIElement, _ r: CGRect) {
     AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, pos)
 }
 
-@discardableResult func fill(_ w: AXUIElement, at p: CGPoint) -> (before: CGRect?, after: CGRect?, goal: CGRect?) {
+@discardableResult func fill(_ w: AXUIElement, at p: CGPoint, animated: Bool = true) -> (before: CGRect?, after: CGRect?, goal: CGRect?) {
     let before = axFrame(w)
     // NSScreen belongs to the main thread; fills run on their own queue.
     let goal = Thread.isMainThread ? target(for: p) : DispatchQueue.main.sync { target(for: p) }
@@ -324,7 +324,7 @@ func set(_ w: AXUIElement, _ r: CGRect) {
     // (Calculator 230x408 -> 749,311 on a 0,0 1728x1030 visible frame, measured 27.2).
     let resizable = settable(w, kAXSizeAttribute)
     let to = resizable ? goal : before.map { centred($0.size, in: goal) } ?? goal
-    if let before { animate(w, from: before, to: to, size: resizable) }
+    if animated, let before { animate(w, from: before, to: to, size: resizable) }
     if resizable { set(w, to) } else { place(w, to.origin) }
     // An app may hold its window smaller than asked: a fixed width (System Settings 740), an aspect ratio (Chess, Photo
     // Booth, QuickTime with a movie), a maximum size. macOS's Fill then centres the window in the visible frame
@@ -337,7 +337,7 @@ func set(_ w: AXUIElement, _ r: CGRect) {
         // macOS's own Fill tile is not held by it); that side stays where the goal puts it.
         if goal.height - got.height <= 1 { c.origin.y = goal.minY }
         if goal.width - got.width <= 1 { c.origin.x = goal.minX }
-        animate(w, from: got, to: c, size: false)
+        if animated { animate(w, from: got, to: c, size: false) }
         place(w, c.origin)
     }
     if enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
@@ -382,6 +382,66 @@ func animate(_ w: AXUIElement, from a: CGRect, to b: CGRect, size: Bool = true) 
         next += tick
         let wait = next - Date().timeIntervalSince(t0)
         if wait > 0 { usleep(useconds_t(wait * 1_000_000)) }
+    }
+}
+
+// MARK: Filled windows follow the screen (which ones: follow.swift)
+
+// All displays in Accessibility's space, as target(for:) turns one.
+func displays() -> [Display] {
+    guard let h = NSScreen.screens.first?.frame.height else { return [] }
+    func flip(_ f: CGRect) -> CGRect { CGRect(x: f.minX, y: h - f.maxY, width: f.width, height: f.height) }
+    return NSScreen.screens.compactMap { s in
+        guard let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
+        return Display(id: id, frame: flip(s.frame), visible: flip(s.visibleFrame))
+    }
+}
+
+// Only the windows of the Space in front answer Accessibility; the ones on other Spaces keep their size.
+func refill(old: [Display], new: [Display], apps: [pid_t]) {
+    for pid in apps {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)   // a hung app is passed over
+        for w in (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
+            guard subrole(w) == "AXStandardWindow", (attr(w, "AXFullScreen") as? Bool) != true,
+                  (attr(w, kAXMinimizedAttribute) as? Bool) != true,
+                  settable(w, kAXPositionAttribute), settable(w, kAXSizeAttribute),
+                  let f = axFrame(w), let d = displayToFill(f, old: old, new: new) else { continue }
+            // At once, without the spring: the screen has just been redrawn, and there may be a dozen windows.
+            let r = fill(w, at: CGPoint(x: d.visible.midX, y: d.visible.midY), animated: false)
+            trace("screen changed: \(describe(r.before)) -> \(describe(r.after))")
+        }
+    }
+}
+
+// A change comes as several notifications, and macOS moves windows about for a moment after them: the displays as they
+// were before the first one are kept, and the windows are looked at once all has been quiet for a second and a half.
+@MainActor final class ScreenWatch {
+    private var settled = displays()
+    private var waiting: DispatchWorkItem?
+
+    init() {
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.changed() }
+        }
+    }
+
+    private func changed() {
+        waiting?.cancel()
+        let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.quiet() } }
+        waiting = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
+    }
+
+    private func quiet() {
+        let old = settled, new = displays()
+        // No display at all for a moment (a lid closed, a monitor waking): the last real ones stay the ones to compare.
+        guard !new.isEmpty, new != old else { return }
+        settled = new
+        guard AXIsProcessTrusted() else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != me }.map(\.processIdentifier)
+        work.async { refill(old: old, new: new, apps: apps) }
     }
 }
 
@@ -447,6 +507,7 @@ func act(at p: CGPoint) {
 @MainActor final class App: NSObject, NSApplicationDelegate {
     var window: AppWindow?
     var tapOn = false
+    var screens: ScreenWatch?
     let launched = ProcessInfo.processInfo.systemUptime
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -490,6 +551,7 @@ func act(at p: CGPoint) {
         window = AppWindow(name: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Fully",
                            github: "https://github.com/geragarazagh/fully", extra: DoubleClickRow())
         window?.onShow = { [weak self] in self?.askAccess() }
+        screens = ScreenWatch()
         tryTap()
     }
 
