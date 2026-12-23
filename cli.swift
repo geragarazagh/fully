@@ -3,6 +3,7 @@
 //
 //   fully-cli status [--json]      prints version, running state, this terminal's Accessibility grant and macOS double-click setting
 //   fully-cli fill [APP_NAME]      fills the frontmost (or named) app's focused window to the screen's visible frame
+//   fully-cli why                  says what a title-bar double-click where the pointer is would do, and for what reason
 //   fully-cli --version | --help
 
 import AppKit
@@ -61,6 +62,7 @@ private func fmtRect(_ r: CGRect?) -> String {
     let usage = """
     Usage: \(fullyCliName) status [--json]      prints version, running state, this terminal's Accessibility and macOS double-click setting
            \(fullyCliName) fill [APP_NAME]      fills the frontmost or named app's focused window to visibleFrame
+           \(fullyCliName) why                  says what a double-click where the pointer is would do, and why
            \(fullyCliName) --version | --help
     """
     let guiFlags: Set<String> = ["--login", "--background", "--relaunched", "--has-access", "--probe", "--fill", "--scan"]
@@ -75,7 +77,7 @@ private func fmtRect(_ r: CGRect?) -> String {
         let v = fuAppBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let n = fuAppBundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Fully"
         print("\(n) \(v)"); exit(0)
-    case "status", "fill":
+    case "status", "fill", "why":
         break
     default:
         if named || (cmd.hasPrefix("--") && !guiFlags.contains(cmd)) { fuFail(usage) }
@@ -150,6 +152,28 @@ private func fmtRect(_ r: CGRect?) -> String {
         let center = CGPoint(x: frame.midX, y: frame.midY)
         let r = fill(win, at: center)
         print("\(app.localizedName ?? "Window"): \(fmtRect(r.before)) -> \(fmtRect(r.after))")
+        exit(0)
+
+    // The app's own check of a double-click, without the click: for a window that doesn't fill, or one that fills where it
+    // should not. What it prints holds roles and sizes, never a title or a text, so it can go into a report as it is.
+    case "why":
+        guard tail.isEmpty else { fuFail(usage) }
+        guard AXIsProcessTrusted() else {
+            fuFail("No Accessibility permission for the terminal running \(fullyCliName).")
+        }
+        FileHandle.standardError.write(Data("Put the pointer where you double-click. Looking in 3 seconds…\n".utf8))
+        sleep(3)
+        guard let p = CGEvent(source: nil)?.location else { fuFail("Could not read the pointer's place.") }
+        var v = judge(p)
+        if v.needsWebTree { v = judgeWithPage(p, v) }
+        var pid: pid_t = 0
+        if let w = v.window { AXUIElementGetPid(w, &pid) }
+        let app = NSRunningApplication(processIdentifier: pid)
+        print("app: \(app?.localizedName ?? "none")\(app?.bundleIdentifier.map { " (\($0))" } ?? "")")
+        print("point: \(Int(p.x)),\(Int(p.y)), window \(fmtRect(v.window.flatMap(axFrame)))")
+        print("double-click: \(v.fill ? "fills" : "does nothing")")
+        print("reason: \(v.why)")
+        print("under the pointer: \(v.chain.joined(separator: " < "))")
         exit(0)
 
     default:

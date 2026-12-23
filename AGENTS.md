@@ -7,7 +7,7 @@ A windowless edition with the same function, every setting a `fully-cli` command
 ## Architecture
 
 - `main.swift` — `CGEventTap` double-click listener, Accessibility title-bar hit-tester (`judge`, `judgeWithPage` with temporary Electron `AXManualAccessibility`), critically damped spring resize (`fill`, `animate`), `DoubleClickRow` checking `AppleActionOnDoubleClick`.
-- `cli.swift` — `fully-cli` (`status`, `fill [APP_NAME]`, `--version`, `--help`) with the `fullyAnswersForItself()` guard.
+- `cli.swift` — `fully-cli` (`status`, `fill [APP_NAME]`, `why`, `--version`, `--help`) with the `fullyAnswersForItself()` guard.
 - `window.swift` — fixed settings panel, Open at Login helper.
 - `updates.swift` — Sparkle 2.10.1 updater.
 
