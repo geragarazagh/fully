@@ -164,7 +164,7 @@ private func fmtRect(_ r: CGRect?) -> String {
         let r = fill(win, at: center)
         guard let goal = r.goal, let after = r.after else { fuFail("\(app.localizedName ?? "The app") does not answer.") }
         // Left as it was, and not because it stood where a fill puts it.
-        if after == r.before, after != goal, after.origin != centred(after.size, in: goal).origin, abs(after.height - goal.height) > 1 || abs(after.width - goal.width) > 1 {
+        if after == r.before, after != goal, hypot(after.minX - centred(after.size, in: goal).minX, after.minY - centred(after.size, in: goal).minY) > 1.5, abs(after.height - goal.height) > 1 || abs(after.width - goal.width) > 1 {
             fuFail("\(app.localizedName ?? "The app") did not take the new size.")
         }
         print("\(app.localizedName ?? "Window"): \(fmtRect(r.before)) -> \(fmtRect(r.after))")
