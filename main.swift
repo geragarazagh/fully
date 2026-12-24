@@ -415,6 +415,16 @@ private var tapPort: CFMachPort?
 // One double-click handled at a time, off the main thread: a fill takes about 0.34 s and must not hold the app.
 let work = DispatchQueue(label: "fill")
 private var secondDown: CGPoint?
+/// The latest press anywhere, for a fill whose decision took a moment (a busy app, an Electron page): pressed somewhere else
+/// meanwhile, the person has gone on, and the window under the old point may be another one by now.
+private let pressLock = NSLock()
+private var lastPress = CGPoint.zero, presses = 0
+private func pressed(at p: CGPoint) { pressLock.lock(); lastPress = p; presses += 1; pressLock.unlock() }
+private func pressCount() -> Int { pressLock.lock(); defer { pressLock.unlock() }; return presses }
+private func wentOn(from p: CGPoint, since n: Int) -> Bool {
+    pressLock.lock(); defer { pressLock.unlock() }
+    return presses != n && hypot(lastPress.x - p.x, lastPress.y - p.y) >= 4
+}
 
 @MainActor func startTap() -> Bool {
     let mask = (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue)
@@ -424,16 +434,17 @@ private var secondDown: CGPoint?
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
         case .leftMouseDown:
+            pressed(at: event.location)
             let mods = event.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift])
             // Clicks with a modifier key belong to the apps.
             secondDown = event.getIntegerValueField(.mouseEventClickState) == 2 && mods.isEmpty ? event.location : nil
         case .leftMouseUp:
             if let d = secondDown, event.getIntegerValueField(.mouseEventClickState) == 2,
                hypot(event.location.x - d.x, event.location.y - d.y) < 4 {
-                let clicked = Date()
+                let clicked = Date(), n = pressCount()
                 // Only a point is known here, and the window under it is looked up when its turn comes. Behind a fill or a
                 // slow app that may be seconds later, with another window there: a click that waited is let go.
-                work.async { if Date().timeIntervalSince(clicked) < 2 { act(at: d) } else { trace("double-click dropped: it waited its turn too long") } }
+                work.async { if Date().timeIntervalSince(clicked) < 2 { act(at: d, press: n) } else { trace("double-click dropped: it waited its turn too long") } }
             }
             secondDown = nil
         default: break
@@ -445,12 +456,20 @@ private var secondDown: CGPoint?
     return true
 }
 
-func act(at p: CGPoint) {
+/// The permission changed: the tap is dropped, and only a new one that starts proves that it still holds.
+@MainActor func stopTap() {
+    guard let port = tapPort else { return }
+    tapPort = nil; secondDown = nil
+    CFMachPortInvalidate(port)   // takes its run loop source with it
+}
+
+func act(at p: CGPoint, press n: Int) {
     let t = Date()
     var v = judge(p)
     if v.needsWebTree { v = judgeWithPage(p, v) }
     trace("double-click \(Int(p.x)),\(Int(p.y)): \(v.fill ? "FILL" : "skip") \(v.why) [\(v.chain.joined(separator: " < "))] \(Int(Date().timeIntervalSince(t) * 1000)) ms")
     guard v.fill, let w = v.window else { return }
+    if wentOn(from: p, since: n) { trace("  dropped: pressed somewhere else meanwhile"); return }
     let r = fill(w, at: p)
     trace("  \(describe(r.before)) -> \(describe(r.after)) (goal \(describe(r.goal)))")
 }
@@ -503,7 +522,28 @@ func act(at p: CGPoint) {
         window = AppWindow(name: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Fully",
                            github: "https://github.com/geragarazagh/fully", extra: DoubleClickRow())
         window?.onShow = { [weak self] in self?.askAccess(); self?.wasOpened() }
+        // Some app's Accessibility changed, perhaps this one's; the notification comes a moment before the change holds.
+        // Delivered at once: a background app gets distributed notifications late or never by default.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(accessChanged), name: Notification.Name("com.apple.accessibility.api"),
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
         tryTap()
+    }
+
+    // Taken away while Fully runs: without this the tap stays dead after the grant is given back, and `status` goes on
+    // saying `watching: yes`.
+    @objc func accessChanged() {
+        // More than one look: the change may lag behind the news.
+        for wait in [0.5, 3, 10] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [self] in
+            opened = ProcessInfo.processInfo.systemUptime   // someone is in System Settings: looked at every 3 s again
+            if tapOn {
+                stopTap(); tapOn = false; lost = true
+                UserDefaults.standard.removeObject(forKey: watchingKey)
+            }
+            // Not askAccessOnce: whoever has just switched it off is not asked.
+            asked = true
+            tryTap()
+            window?.refresh()   // its row says how Accessibility stands
+        } }
     }
 
     // macOS's own question, which leads to Privacy & Security; asked again whenever the window is opened without the grant.
@@ -533,7 +573,8 @@ func act(at p: CGPoint) {
         // restarts: one that is trusted but could not start the tap would otherwise restart every minute for good (the
         // fresh copy says yes, the tap fails again); it tries the tap again instead.
         let justRelaunched = CommandLine.arguments.contains("--relaunched") && ProcessInfo.processInfo.systemUptime - launched < 60
-        if !AXIsProcessTrusted() && !justRelaunched && freshCopyHasAccess() { relaunch(); return }
+        // Given back after it was taken away, a process may say yes and still get no tap (27.2, 2026-12-22, Retyper): hence `lost`.
+        if (!AXIsProcessTrusted() || lost) && !justRelaunched && freshCopyHasAccess() { relaunch(); return }
         // Every 3 s while the person may be in System Settings, once a minute ten minutes after the app was last opened: each
         // time is a process started.
         retry(in: ProcessInfo.processInfo.systemUptime - opened < 600 ? 3 : 60)
@@ -571,6 +612,7 @@ func act(at p: CGPoint) {
         opened = ProcessInfo.processInfo.systemUptime
         if next != nil && !tapOn { retry(in: 3) }
     }
+    private var lost = false   // this process had the clicks and lost them
     private lazy var opened = launched
     private var asked = false
     private func askAccessOnce() { if !asked { asked = true; askAccess() } }
@@ -616,6 +658,7 @@ func act(at p: CGPoint) {
         if noAccess {
             label.stringValue = "\(L("Accessibility")): \(L("Off"))"
             label.textColor = .systemRed
+            setButton(L("Change…"))
             button.isHidden = false
             return
         }
@@ -628,7 +671,15 @@ func act(at p: CGPoint) {
         let name = raw.map { names[$0] ?? $0 } ?? "Zoom"
         label.stringValue = "\(L("macOS double-click")): \(name)"
         label.textColor = raw == "None" ? .labelColor : .systemRed
+        // The value it must have, in System Settings' own word: «Change…» left the person to guess which of the four. No
+        // «Set to» before it: that ran into «macOS double-click: Minimize».
+        setButton("\(names["None"]!)…")
         button.isHidden = raw == "None"
+    }
+
+    private func setButton(_ title: String) {
+        button.title = title
+        button.sizeToFit(); button.frame.origin.x = 340 - 20 - button.frame.width
     }
 
     private var noAccess = false
