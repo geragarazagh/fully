@@ -654,7 +654,8 @@ func act(at p: CGPoint, press n: Int) {
     // .loctable). None is «Do Nothing» up to macOS 15 and «No Action» since 26 (read in the test machines,
     // 13.7, 14.8, 15.7, 26.6 and 27.2, 2026-11-17); the stored values are the same on all (Fill exists since 15).
     func refresh() {
-        noAccess = !AXIsProcessTrusted()
+        // Not only macOS's answer: once taken away, this process may still hear yes and get no clicks (App.tapOn).
+        noAccess = !AXIsProcessTrusted() || (NSApp.delegate as? App)?.tapOn != true
         if noAccess {
             label.stringValue = "\(L("Accessibility")): \(L("Off"))"
             label.textColor = .systemRed
