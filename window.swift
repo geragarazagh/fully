@@ -61,7 +61,6 @@ final class AppIconView: NSImageView {
 @MainActor final class AppWindow: NSObject, NSWindowDelegate {
     let name: String
     let github: String
-    let login: SMAppService
     let extra: DoubleClickRow   // the app's own row, between the version and Open at Login
     let panel: NSPanel
     let loginSwitch = NSSwitch()
@@ -74,7 +73,6 @@ final class AppIconView: NSImageView {
         self.name = name
         self.github = github
         self.extra = extra
-        login = SMAppService.agent(plistName: "\(Bundle.main.bundleIdentifier ?? "").login.plist")
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 260 + extra.frame.height),
                         styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
@@ -186,11 +184,12 @@ final class AppIconView: NSImageView {
     /// it, the switch set after; an answer older than the person's click is dropped.
     private var loginAsked = 0
     func refreshLogin() {
+        if loginChanging { return }
         loginAsked += 1
         let mine = loginAsked, plist = "\(Bundle.main.bundleIdentifier ?? "").login.plist"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let on = SMAppService.agent(plistName: plist).status == .enabled
-            DispatchQueue.main.async { if let self, mine == self.loginAsked { self.loginSwitch.state = on ? .on : .off; self.loginSwitch.isEnabled = true } }
+            DispatchQueue.main.async { if let self, mine == self.loginAsked, !self.loginChanging { self.loginSwitch.state = on ? .on : .off; self.loginSwitch.isEnabled = true } }
         }
     }
 
@@ -201,19 +200,31 @@ final class AppIconView: NSImageView {
     }
 
     @objc func loginChanged() {
-        loginAsked += 1
-        do {
-            if loginSwitch.state == .on {
-                if login.status != .requiresApproval { try login.register() }
-            } else {
-                try login.unregister()
+        // Off the main thread, as refreshLogin asks: each of these calls waits for smd, seconds on a busy Mac.
+        loginChanging = true
+        loginSwitch.isEnabled = false
+        let on = loginSwitch.state == .on, plist = "\(Bundle.main.bundleIdentifier ?? "").login.plist"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let login = SMAppService.agent(plistName: plist)
+            var failed: String?
+            do {
+                if on {
+                    if login.status != .requiresApproval { try login.register() }
+                } else {
+                    try login.unregister()
+                }
+            } catch { failed = "\(error)" }
+            let now = login.status, problem = failed
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loginChanging = false
+                self.loginSwitch.state = now == .enabled ? .on : .off
+                self.loginSwitch.isEnabled = true
+                if let problem { report("\(self.name): \(L("Open at Login"))", problem) }
+                // Switched off by the person in System Settings before: only there it goes on again.
+                if now == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
             }
-        } catch {
-            report("\(name): \(L("Open at Login"))", "\(error)")
         }
-        let now = login.status
-        loginSwitch.state = now == .enabled ? .on : .off
-        // Switched off by the person in System Settings before: only there it goes on again.
-        if now == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
+    private var loginChanging = false   // a click is being carried out: it says how the switch stands when it is done
 }
