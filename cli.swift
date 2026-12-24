@@ -38,6 +38,14 @@ private func fuFail(_ s: String) -> Never {
     exit(1)
 }
 
+/// What Fully lacks, said the same by every command.
+private let needsAccess = "Fully needs Accessibility: System Settings > Privacy & Security > Accessibility, on macOS 27 «Device Control and Data Access»"
+private let needsNone = "Fully needs it off: System Settings > Desktop & Dock, title bar double-click, No Action; on macOS 13-15 Do Nothing"
+
+/// A fill, or a look into an Electron page, has another app's accessibility switches changed for a moment: ^C then would
+/// leave them so. The command ends by itself within seconds.
+private func holdSignals() { for s in [SIGINT, SIGTERM, SIGHUP] { signal(s, SIG_IGN) } }
+
 private func fuJSON(_ obj: Any) -> Never {
     guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
           let text = String(data: data, encoding: .utf8) else { fuFail("Could not encode JSON.") }
@@ -66,8 +74,10 @@ private func fmtRect(_ r: CGRect?) -> String {
            \(fullyCliName) --version | --help
     """
     let guiFlags: Set<String> = ["--login", "--background", "--relaunched", "--has-access", "--probe", "--fill", "--scan"]
+    // Typed in a terminal the bare binary, or a word it does not know (`Fully stauts`), started a second Fully beside the
+    // running one, credited to the terminal.
     guard let cmd = rest.first else {
-        if named { print(usage); exit(0) }
+        if named || !fullyAnswersForItself() { print(usage); exit(0) }
         return false
     }
     switch cmd {
@@ -80,7 +90,7 @@ private func fmtRect(_ r: CGRect?) -> String {
     case "status", "fill", "why":
         break
     default:
-        if named || (cmd.hasPrefix("--") && !guiFlags.contains(cmd)) { fuFail(usage) }
+        if named || !guiFlags.contains(cmd) && (cmd.hasPrefix("--") || !fullyAnswersForItself()) { fuFail(usage) }
         return false
     }
     if fullyAnswersForItself() {
@@ -117,9 +127,9 @@ private func fmtRect(_ r: CGRect?) -> String {
         }
         print("version: \(version)")
         print("running: \(running ? "yes" : "no")")
-        print("watching: \(watching ? "yes" : "no")\(running && !watching ? " (Fully has not started watching the clicks; it needs its own Accessibility grant)" : "")")
-        print("terminalAccessibility: \(access ? "yes" : "no") (this terminal's grant, not Fully's; Fully's is in System Settings > Privacy & Security > Accessibility, on macOS 27 «Device Control and Data Access»)")
-        print("macOSDoubleClick: \(raw)\(ok ? " (ok)" : " (set to None/Do Nothing/No Action in System Settings)")")
+        print("watching: \(watching ? "yes" : "no")\(running && !watching ? " (\(needsAccess))" : "")")
+        print("terminalAccessibility: \(access ? "yes" : "no") (this terminal's grant, for fill and why; Fully's own shows in watching)")
+        print("macOSDoubleClick: \(raw)\(ok ? " (ok)" : " (\(needsNone))")")
         exit(0)
 
     case "fill":
@@ -150,7 +160,13 @@ private func fmtRect(_ r: CGRect?) -> String {
         guard let movable = settable(win, kAXPositionAttribute) else { fuFail("\(app.localizedName ?? "The app") does not answer.") }
         guard movable else { fuFail("The window can’t be moved.") }
         let center = CGPoint(x: frame.midX, y: frame.midY)
+        holdSignals()
         let r = fill(win, at: center)
+        guard let goal = r.goal, let after = r.after else { fuFail("\(app.localizedName ?? "The app") does not answer.") }
+        // Left as it was, and not because it stood where a fill puts it.
+        if after == r.before, after != goal, after.origin != centred(after.size, in: goal).origin, abs(after.height - goal.height) > 1 || abs(after.width - goal.width) > 1 {
+            fuFail("\(app.localizedName ?? "The app") did not take the new size.")
+        }
         print("\(app.localizedName ?? "Window"): \(fmtRect(r.before)) -> \(fmtRect(r.after))")
         exit(0)
 
@@ -165,7 +181,7 @@ private func fmtRect(_ r: CGRect?) -> String {
         sleep(3)
         guard let p = CGEvent(source: nil)?.location else { fuFail("Could not read the pointer's place.") }
         var v = judge(p)
-        if v.needsWebTree { v = judgeWithPage(p, v) }
+        if v.needsWebTree { holdSignals(); v = judgeWithPage(p, v) }
         var pid: pid_t = 0
         if let w = v.window { AXUIElementGetPid(w, &pid) }
         let app = NSRunningApplication(processIdentifier: pid)
@@ -173,6 +189,14 @@ private func fmtRect(_ r: CGRect?) -> String {
         print("point: \(Int(p.x)),\(Int(p.y)), window \(fmtRect(v.window.flatMap(axFrame)))")
         print("double-click: \(v.fill ? "fills" : "does nothing")")
         print("reason: \(v.why)")
+        // The verdict is this command's own: whether a double-click is watched at all is another matter.
+        let id = (fuAppBundle.bundleIdentifier ?? "com.geragaraza.fully") as CFString
+        CFPreferencesAppSynchronize(id); CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        let tap = CFPreferencesCopyAppValue(watchingKey as CFString, id) as? Int
+        if !fuRunning() { print("running: no (Fully is not open)") }
+        else if !NSRunningApplication.runningApplications(withBundleIdentifier: id as String).contains(where: { Int($0.processIdentifier) == tap }) { print("watching: no (\(needsAccess))") }
+        let raw = CFPreferencesCopyAppValue("AppleActionOnDoubleClick" as CFString, kCFPreferencesAnyApplication) as? String ?? "Maximize"
+        if raw != "None" { print("macOSDoubleClick: \(raw) (\(needsNone))") }
         print("under the pointer: \(v.chain.joined(separator: " < "))")
         exit(0)
 
