@@ -560,7 +560,7 @@ func act(at p: CGPoint, press n: Int) {
         guard !tapOn else { return }
         if AXIsProcessTrusted() && startTap() {
             tapOn = true; trace("tap on")
-            UserDefaults.standard.set(Int(ProcessInfo.processInfo.processIdentifier), forKey: watchingKey)   // for `fully-cli status`
+            UserDefaults.standard.set(Int(ProcessInfo.processInfo.processIdentifier), forKey: watchingKey)   // nosemgrep (a process number for `fully-cli status`, nothing private)
             window?.refresh()   // the row said Accessibility was off
             return
         }
